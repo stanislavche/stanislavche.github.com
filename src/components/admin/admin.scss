@@ -214,6 +214,8 @@ $admin-input-bg: #1e0028;
   input[type="number"],
   input[type="password"],
   input[type="url"],
+  input[type="date"],
+  input[type="datetime-local"],
   textarea,
   select {
     background: $admin-input-bg;
@@ -231,6 +233,12 @@ $admin-input-bg: #1e0028;
       border-color: $admin-accent;
       box-shadow: 0 0 4px rgba($admin-accent, 0.3);
     }
+  }
+
+  input[type="date"],
+  input[type="datetime-local"] {
+    color-scheme: dark;
+    cursor: pointer;
   }
 
   textarea {

@@ -5,6 +5,7 @@ import LazyLinePainter from 'lazy-line-painter';
 import GameboySvg from './image/gameboy.svg?react';
 
 import { AppContext } from './context/AppContext';
+import { loadData } from './common/loadData';
 import { LanguageProvider } from './context/LanguageContext';
 
 class Gameboy extends Component {
@@ -49,14 +50,7 @@ class Gameboy extends Component {
 			let json = this.props.data ?? null;
 
 			if (!json) {
-				const _ghOwner  = import.meta.env.VITE_GITHUB_OWNER;
-				const _ghRepo   = import.meta.env.VITE_GITHUB_REPO;
-				const _ghBranch = import.meta.env.VITE_GITHUB_BRANCH || 'main';
-				const dataUrl   = (_ghOwner && _ghRepo)
-					? `https://raw.githubusercontent.com/${_ghOwner}/${_ghRepo}/${_ghBranch}/public/data.json`
-					: '/data.json';
-				const res = await fetch(`${dataUrl}?t=${Date.now()}`);
-				json = await res.json();
+				json = (await loadData()).data;
 			}
 
 			this.props.root.render(

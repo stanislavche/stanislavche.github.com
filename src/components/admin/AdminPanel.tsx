@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useCallback, useRef } from 'react';
 import './admin.scss';
+import { loadData } from '../../common/loadData';
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -73,13 +74,53 @@ const ADMIN_KEY = 'stn_admin_auth';
 // На Vercel: Project Settings → Environment Variables → VITE_ADMIN_PASSWORD
 const DEFAULT_PASS = import.meta.env.VITE_ADMIN_PASSWORD as string | undefined;
 
-// URL для загрузки данных (GitHub Raw — без ребилда при изменениях)
-const _ghOwner  = import.meta.env.VITE_GITHUB_OWNER;
-const _ghRepo   = import.meta.env.VITE_GITHUB_REPO;
-const _ghBranch = import.meta.env.VITE_GITHUB_BRANCH || 'main';
-const DATA_URL  = (_ghOwner && _ghRepo)
-    ? `https://raw.githubusercontent.com/${_ghOwner}/${_ghRepo}/${_ghBranch}/public/data.json`
-    : '/data.json';
+// ─── Date helpers (события хранят дату строкой «05 December 2026») ─────────────
+
+const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June',
+    'July', 'August', 'September', 'October', 'November', 'December'];
+const pad2 = (n: number) => String(n).padStart(2, '0');
+
+const monthIdx = (name: string) => MONTHS.findIndex(x => x.toLowerCase() === name.toLowerCase());
+const iso = (y: string, mi: number, d: string) => `${y}-${pad2(mi + 1)}-${pad2(Number(d))}`;
+
+/**
+ * Строка даты события → { start, end } в формате «YYYY-MM-DD» (для input type=date).
+ * Понимает «05 December 2026», «17-21 July 2025», «30 July - 02 August 2025».
+ * Нераспознанное → { start: '', end: '' }.
+ */
+const parseEventDate = (s: string): { start: string; end: string } => {
+    const str = (s || '').trim();
+    let m = str.match(/^(\d{1,2})\s+([A-Za-z]+),?\s+(\d{4})$/);
+    if (m && monthIdx(m[2]) >= 0) return { start: iso(m[3], monthIdx(m[2]), m[1]), end: '' };
+    m = str.match(/^(\d{1,2})\s*-\s*(\d{1,2})\s+([A-Za-z]+),?\s+(\d{4})$/);
+    if (m && monthIdx(m[3]) >= 0) {
+        return { start: iso(m[4], monthIdx(m[3]), m[1]), end: iso(m[4], monthIdx(m[3]), m[2]) };
+    }
+    m = str.match(/^(\d{1,2})\s+([A-Za-z]+)\s*-\s*(\d{1,2})\s+([A-Za-z]+),?\s+(\d{4})$/);
+    if (m && monthIdx(m[2]) >= 0 && monthIdx(m[4]) >= 0) {
+        return { start: iso(m[5], monthIdx(m[2]), m[1]), end: iso(m[5], monthIdx(m[4]), m[3]) };
+    }
+    return { start: '', end: '' };
+};
+
+/** { start, end } «YYYY-MM-DD» → «05 December 2026» / «17-21 July 2025» / «30 July - 02 August 2025» */
+const formatEventDate = (start: string, end: string): string => {
+    const s = start.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+    if (!s) return '';
+    const e = end.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+    const sMonth = MONTHS[Number(s[2]) - 1];
+    if (!e || end <= start) return `${s[3]} ${sMonth} ${s[1]}`;
+    const eMonth = MONTHS[Number(e[2]) - 1];
+    if (s[1] !== e[1]) return `${s[3]} ${sMonth} ${s[1]} - ${e[3]} ${eMonth} ${e[1]}`;
+    if (s[2] === e[2]) return `${s[3]}-${e[3]} ${sMonth} ${s[1]}`;
+    return `${s[3]} ${sMonth} - ${e[3]} ${eMonth} ${s[1]}`;
+};
+
+/** unix (сек) → «YYYY-MM-DDTHH:mm» в локальном времени (для input type=datetime-local) */
+const tsToLocalInput = (ts: number): string => {
+    const d = new Date(ts * 1000);
+    return `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}T${pad2(d.getHours())}:${pad2(d.getMinutes())}`;
+};
 
 // ─── Main Component ───────────────────────────────────────────────────────────
 
@@ -93,11 +134,12 @@ export default function AdminPanel() {
     const [saved, setSaved] = useState(false);
     const [deploying, setDeploying] = useState(false);
     const [deployStatus, setDeployStatus] = useState<{ ok: boolean; msg: string } | null>(null);
+    // SHA версии data.json в GitHub, которую редактируем (защита от затирания чужих правок)
+    const [sha, setSha] = useState<string | null>(null);
 
     useEffect(() => {
-        fetch(`${DATA_URL}?t=${Date.now()}`)
-            .then(r => r.json())
-            .then(d => { setData(d); setLoading(false); })
+        loadData<AppData>({ fresh: true })
+            .then(r => { setData(r.data); setSha(r.sha); setLoading(false); })
             .catch(() => setLoading(false));
     }, []);
 
@@ -128,11 +170,12 @@ export default function AdminPanel() {
             const res = await fetch('/api/save-data', {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ password: pw, data }),
+                body: JSON.stringify({ password: pw, data, baseSha: sha }),
             });
             const json = await res.json();
             if (res.ok) {
-                setDeployStatus({ ok: true, msg: '✓ Сохранено! Данные обновятся при следующем открытии сайта.' });
+                if (json.sha) setSha(json.sha);
+                setDeployStatus({ ok: true, msg: '✓ Сохранено! На сайте появится в течение ~10 секунд.' });
             } else {
                 setDeployStatus({ ok: false, msg: `✗ Ошибка: ${json.error}` });
             }
@@ -141,7 +184,7 @@ export default function AdminPanel() {
         }
         setDeploying(false);
         setTimeout(() => setDeployStatus(null), 8000);
-    }, [data, pw]);
+    }, [data, pw, sha]);
 
     if (!isAuth) return (
         <div className="admin">
@@ -262,6 +305,7 @@ function EventsTab({ data, onChange }: { data: AppData; onChange: (d: EventItem[
 
     const upd = (f: keyof EventItem, v: string) =>
         setEditing(prev => prev ? { ...prev, [f]: v } : prev);
+    const editDate = parseEventDate(editing?.date || '');
 
     return (
         <>
@@ -276,7 +320,17 @@ function EventsTab({ data, onChange }: { data: AppData; onChange: (d: EventItem[
                     <div className="admin__form-grid">
                         <div className="admin__form-group">
                             <label>Date</label>
-                            <input type="text" placeholder="21 February 2026" value={editing.date} onChange={e => upd('date', e.target.value)} />
+                            <input type="date" value={editDate.start}
+                                onChange={e => upd('date', formatEventDate(e.target.value, editDate.end))} />
+                            {editing.date && !editDate.start && (
+                                <small style={{ opacity: 0.6 }}>Сейчас: «{editing.date}» — выбери дату заново</small>
+                            )}
+                        </div>
+                        <div className="admin__form-group">
+                            <label>End date (если несколько дней)</label>
+                            <input type="date" value={editDate.end} min={editDate.start || undefined}
+                                disabled={!editDate.start}
+                                onChange={e => upd('date', formatEventDate(editDate.start, e.target.value))} />
                         </div>
                         <div className="admin__form-group">
                             <label>Country</label>
@@ -553,8 +607,9 @@ function NewsTab({ data, pw = '', onChange }: { data: AppData; pw?: string; onCh
                             </select>
                         </div>
                         <div className="admin__form-group">
-                            <label>Date (Unix timestamp)</label>
-                            <input type="number" value={editing.date} onChange={e => upd('date', Number(e.target.value))} />
+                            <label>Date</label>
+                            <input type="datetime-local" value={tsToLocalInput(editing.date)}
+                                onChange={e => { const t = new Date(e.target.value).getTime(); if (!isNaN(t)) upd('date', Math.floor(t / 1000)); }} />
                         </div>
                         <div className="admin__form-group">
                             <label>Title</label>

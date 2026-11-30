@@ -17,7 +17,7 @@ module.exports = async function handler(req, res) {
     if (req.method === 'OPTIONS') return res.status(200).end();
     if (req.method !== 'POST') return res.status(405).json({ error: 'Method not allowed' });
 
-    const { password, data } = req.body || {};
+    const { password, data, baseSha } = req.body || {};
 
     const adminPassword = process.env.ADMIN_PASSWORD || 'S_TN';
     if (!password || password !== adminPassword) {
@@ -33,12 +33,13 @@ module.exports = async function handler(req, res) {
         return res.status(500).json({ error: 'Missing env vars: GITHUB_TOKEN, GITHUB_OWNER, GITHUB_REPO' });
     }
 
+    const branch    = process.env.GITHUB_BRANCH || 'master';
     const apiBase   = `https://api.github.com/repos/${owner}/${repo}/contents/${filePath}`;
     const authHeader = `Bearer ${token}`;
 
     try {
         // 1. Получаем текущий SHA файла
-        const getRes = await fetch(apiBase, {
+        const getRes = await fetch(`${apiBase}?ref=${encodeURIComponent(branch)}`, {
             headers: { Authorization: authHeader, Accept: 'application/vnd.github+json', 'X-GitHub-Api-Version': '2022-11-28' }
         });
         if (!getRes.ok) {
@@ -47,6 +48,15 @@ module.exports = async function handler(req, res) {
         }
         const fileInfo = await getRes.json();
         const sha = fileInfo.sha;
+
+        // Защита от затирания: CMS прислала SHA версии, которую редактировала,
+        // а в GitHub уже другая версия (сохранили из другой вкладки/устройства).
+        if (baseSha && baseSha !== sha) {
+            return res.status(409).json({
+                error: 'Данные изменились с момента загрузки CMS. Обнови страницу и повтори правку.',
+                sha,
+            });
+        }
 
         // 2. Кодируем контент в base64
         const newContent = Buffer.from(JSON.stringify(data, null, 2), 'utf8').toString('base64');
@@ -64,7 +74,7 @@ module.exports = async function handler(req, res) {
                 message: `Admin: update data.json [${new Date().toISOString()}]`,
                 content: newContent,
                 sha,
-                branch: process.env.GITHUB_BRANCH || 'master',
+                branch,
             }),
         });
 
@@ -73,7 +83,8 @@ module.exports = async function handler(req, res) {
             return res.status(502).json({ error: `GitHub PUT failed: ${err}` });
         }
 
-        return res.status(200).json({ ok: true, message: 'Saved! Site will rebuild in ~1 min.' });
+        const putJson = await putRes.json();
+        return res.status(200).json({ ok: true, sha: putJson.content && putJson.content.sha });
 
     } catch (e) {
         return res.status(500).json({ error: e.message });

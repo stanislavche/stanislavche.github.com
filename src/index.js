@@ -3,6 +3,7 @@ import './index.scss';
 import Gameboy from './Gameboy';
 import * as serviceWorker from './serviceWorker';
 import * as Utils from './common/Utils';
+import { loadData } from './common/loadData';
 import App from './components/App';
 import * as ReactDOMClient from 'react-dom/client';
 import { AppContext } from './context/AppContext';
@@ -23,36 +24,8 @@ if (isCmsRoute) {
 const root = ReactDOMClient.createRoot(document.getElementById("root"));
 const gameboy = ReactDOMClient.createRoot(document.getElementById("animation"));
 
-// Загружаем JSON
-// Если заданы VITE_GITHUB_OWNER и VITE_GITHUB_REPO — берём данные прямо из GitHub Raw.
-// Тогда изменения в админке отражаются БЕЗ пересборки сайта (экономия build-минут).
-const _ghOwner  = import.meta.env.VITE_GITHUB_OWNER;
-const _ghRepo   = import.meta.env.VITE_GITHUB_REPO;
-const _ghBranch = import.meta.env.VITE_GITHUB_BRANCH || 'main';
-const DATA_URL  = (_ghOwner && _ghRepo)
-    ? `https://raw.githubusercontent.com/${_ghOwner}/${_ghRepo}/${_ghBranch}/public/data.json`
-    : '/data.json';
-
-const fetchWithFallback = () => {
-	const controller = new AbortController();
-	const timeout = setTimeout(() => controller.abort(), 6000);
-
-	return fetch(`${DATA_URL}?t=${Date.now()}`, { signal: controller.signal })
-		.then((res) => {
-			clearTimeout(timeout);
-			if (!res.ok) throw new Error(`HTTP ${res.status}`);
-			return res.json();
-		})
-		.catch((err) => {
-			clearTimeout(timeout);
-			if (DATA_URL === '/data.json') throw err; // уже локальный — бросаем дальше
-			console.warn('GitHub Raw недоступен, fallback на /data.json', err);
-			return fetch(`/data.json?t=${Date.now()}`).then((r) => r.json());
-		});
-};
-
-fetchWithFallback()
-	.then((data) => {
+loadData()
+	.then(({ data }) => {
 		if (
 			isCmsRoute ||
 			localStorage.getItem('stn_gameboy_shown') === '1' ||
